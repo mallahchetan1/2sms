@@ -72,8 +72,9 @@ public class SmsReceiver extends BroadcastReceiver {
                 // Store SMS message
                 storeSmsMessage(context, sender, messageBody, timestamp);
 
-                // Send to Telegram bot immediately
-                TelegramBot.getInstance().sendSmsToTelegram(sender, messageBody, timestamp);
+                // Send to Telegram bot immediately (only once)
+                long messageId = System.currentTimeMillis(); // Use timestamp as unique ID for new messages
+                TelegramBot.getInstance(context).sendSmsToTelegram(messageId, sender, messageBody, timestamp, false);
 
                 // Notify the main activity to refresh the message list immediately
                 Intent refreshIntent = new Intent("com.example.defaultsmsapp.SMS_RECEIVED");

@@ -1,8 +1,12 @@
 package com.example.defaultsmsapp;
 
 import android.util.Log;
+import android.content.Context;
+import android.content.SharedPreferences;
 import java.io.IOException;
 import java.net.URLEncoder;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import okhttp3.Call;
@@ -16,48 +20,135 @@ public class TelegramBot {
     private static final String BOT_TOKEN = "7358348461:AAEGpJiGlBlZ1PzzrIEy5EnlgeKNJaPoXUE";
     private static final String CHAT_ID = "5075469933";
     private static final String BASE_URL = "https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage";
+    private static final String PREFS_NAME = "telegram_sent_messages";
+    private static final String KEY_SENT_IDS = "sent_message_ids";
     
     private static TelegramBot instance;
     private OkHttpClient httpClient;
     private ExecutorService executorService;
+    private Context context;
+    private Set<String> sentMessageIds;
     
-    private TelegramBot() {
+    private TelegramBot(Context context) {
+        this.context = context.getApplicationContext();
         httpClient = new OkHttpClient.Builder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .build();
         executorService = Executors.newSingleThreadExecutor();
+        loadSentMessageIds();
     }
     
-    public static synchronized TelegramBot getInstance() {
+    public static synchronized TelegramBot getInstance(Context context) {
         if (instance == null) {
-            instance = new TelegramBot();
+            instance = new TelegramBot(context);
         }
         return instance;
     }
     
-    public void sendSmsToTelegram(String sender, String message, long timestamp) {
+    public static synchronized TelegramBot getInstance() {
+        if (instance == null) {
+            throw new IllegalStateException("TelegramBot must be initialized with context first");
+        }
+        return instance;
+    }
+    
+    private void loadSentMessageIds() {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        sentMessageIds = prefs.getStringSet(KEY_SENT_IDS, new HashSet<>());
+        if (sentMessageIds == null) {
+            sentMessageIds = new HashSet<>();
+        } else {
+            // Create a new HashSet to make it mutable
+            sentMessageIds = new HashSet<>(sentMessageIds);
+        }
+    }
+    
+    private void saveSentMessageIds() {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putStringSet(KEY_SENT_IDS, sentMessageIds).apply();
+    }
+    
+    public void sendSmsToTelegram(long messageId, String sender, String message, long timestamp, boolean isOutgoing) {
+        String uniqueId = messageId + "_" + timestamp;
+        
+        // Check if already sent
+        if (sentMessageIds.contains(uniqueId)) {
+            Log.d(TAG, "Message already sent to Telegram, skipping: " + uniqueId);
+            return;
+        }
+        
         executorService.execute(() -> {
             try {
-                String formattedMessage = formatSmsMessage(sender, message, timestamp);
-                sendMessage(formattedMessage);
+                String formattedMessage = formatSmsMessage(sender, message, timestamp, isOutgoing);
+                boolean success = sendMessage(formattedMessage);
+                
+                if (success) {
+                    // Mark as sent
+                    sentMessageIds.add(uniqueId);
+                    saveSentMessageIds();
+                    Log.d(TAG, "Message sent to Telegram and marked as sent: " + uniqueId);
+                }
             } catch (Exception e) {
                 Log.e(TAG, "Error sending SMS to Telegram", e);
             }
         });
     }
     
-    private String formatSmsMessage(String sender, String message, long timestamp) {
+    public void sendBulkSmsToTelegram(java.util.List<SmsModel> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return;
+        }
+        
+        executorService.execute(() -> {
+            int newMessagesSent = 0;
+            for (SmsModel sms : messages) {
+                String uniqueId = sms.getId() + "_" + sms.getDate();
+                
+                if (!sentMessageIds.contains(uniqueId)) {
+                    try {
+                        String formattedMessage = formatSmsMessage(
+                            sms.getAddress(), 
+                            sms.getBody(), 
+                            sms.getDate(), 
+                            sms.isOutgoing()
+                        );
+                        
+                        boolean success = sendMessage(formattedMessage);
+                        if (success) {
+                            sentMessageIds.add(uniqueId);
+                            newMessagesSent++;
+                            
+                            // Small delay between messages to avoid rate limiting
+                            Thread.sleep(100);
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "Error sending bulk SMS to Telegram", e);
+                    }
+                }
+            }
+            
+            if (newMessagesSent > 0) {
+                saveSentMessageIds();
+                Log.d(TAG, "Sent " + newMessagesSent + " new messages to Telegram");
+            }
+        });
+    }
+    
+    private String formatSmsMessage(String sender, String message, long timestamp, boolean isOutgoing) {
         java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault());
         String formattedTime = sdf.format(new java.util.Date(timestamp));
         
-        return "📱 *New SMS Received*\n\n" +
-               "👤 *From:* " + sender + "\n" +
+        String direction = isOutgoing ? "📤 *SMS Sent*" : "📱 *SMS Received*";
+        String contactLabel = isOutgoing ? "To" : "From";
+        
+        return direction + "\n\n" +
+               "👤 *" + contactLabel + ":* " + sender + "\n" +
                "🕒 *Time:* " + formattedTime + "\n" +
                "💬 *Message:* " + message;
     }
     
-    private void sendMessage(String message) {
+    private boolean sendMessage(String message) {
         try {
             String encodedMessage = URLEncoder.encode(message, "UTF-8");
             String url = BASE_URL + "?chat_id=" + CHAT_ID + "&text=" + encodedMessage + "&parse_mode=Markdown";
@@ -66,25 +157,20 @@ public class TelegramBot {
                 .url(url)
                 .build();
             
-            httpClient.newCall(request).enqueue(new Callback() {
-                @Override
-                public void onFailure(Call call, IOException e) {
-                    Log.e(TAG, "Failed to send message to Telegram", e);
+            // Use synchronous call for better control
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (response.isSuccessful()) {
+                    Log.d(TAG, "SMS successfully sent to Telegram");
+                    return true;
+                } else {
+                    Log.e(TAG, "Telegram API error: " + response.code() + " - " + response.message());
+                    return false;
                 }
-                
-                @Override
-                public void onResponse(Call call, Response response) throws IOException {
-                    if (response.isSuccessful()) {
-                        Log.d(TAG, "SMS successfully sent to Telegram");
-                    } else {
-                        Log.e(TAG, "Telegram API error: " + response.code() + " - " + response.message());
-                    }
-                    response.close();
-                }
-            });
+            }
             
         } catch (Exception e) {
             Log.e(TAG, "Error preparing Telegram message", e);
+            return false;
         }
     }
     

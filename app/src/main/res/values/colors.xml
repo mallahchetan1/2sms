@@ -11,4 +11,8 @@
     <color name="colorOnSurface">#000000</color>
     <color name="colorError">#F44336</color>
     <color name="colorOnError">#FFFFFF</color>
+    <color name="colorIncoming">#E3F2FD</color>
+    <color name="colorOutgoing">#F3E5F5</color>
+    <color name="colorTextSecondary">#757575</color>
+    <color name="colorDivider">#E0E0E0</color>
 </resources>

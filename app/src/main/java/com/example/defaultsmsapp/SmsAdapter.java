@@ -43,8 +43,21 @@ public class SmsAdapter extends RecyclerView.Adapter<SmsAdapter.SmsViewHolder> {
         // Set contact name or phone number
         holder.textViewSender.setText(sms.getDisplayName());
         
-        // Set message body
-        holder.textViewMessage.setText(sms.getBody());
+        // Set direction indicator and message styling
+        TextView directionView = holder.itemView.findViewById(R.id.textViewDirection);
+        if (sms.isOutgoing()) {
+            directionView.setText("📤");
+            holder.textViewSender.setTextColor(context.getResources().getColor(android.R.color.holo_blue_dark));
+            if (!sms.getBody().startsWith("You: ")) {
+                holder.textViewMessage.setText("You: " + sms.getBody());
+            } else {
+                holder.textViewMessage.setText(sms.getBody());
+            }
+        } else {
+            directionView.setText("📱");
+            holder.textViewSender.setTextColor(context.getResources().getColor(android.R.color.black));
+            holder.textViewMessage.setText(sms.getBody());
+        }
         
         // Set timestamp
         holder.textViewTime.setText(getFormattedTime(sms.getDate()));
@@ -54,23 +67,12 @@ public class SmsAdapter extends RecyclerView.Adapter<SmsAdapter.SmsViewHolder> {
             holder.textViewSender.setTypeface(null, android.graphics.Typeface.NORMAL);
             holder.textViewMessage.setTypeface(null, android.graphics.Typeface.NORMAL);
             holder.textViewTime.setTypeface(null, android.graphics.Typeface.NORMAL);
+            holder.textViewMessage.setTextColor(context.getResources().getColor(android.R.color.darker_gray));
         } else {
             holder.textViewSender.setTypeface(null, android.graphics.Typeface.BOLD);
             holder.textViewMessage.setTypeface(null, android.graphics.Typeface.BOLD);
             holder.textViewTime.setTypeface(null, android.graphics.Typeface.BOLD);
-        }
-        
-        // Set message type indicator (sent/received)
-        if (sms.isOutgoing()) {
-            holder.textViewSender.setTextColor(context.getResources().getColor(android.R.color.holo_blue_dark));
-            if (!sms.getBody().startsWith("You: ")) {
-                holder.textViewMessage.setText("You: " + sms.getBody());
-            } else {
-                holder.textViewMessage.setText(sms.getBody());
-            }
-        } else {
-            holder.textViewSender.setTextColor(context.getResources().getColor(android.R.color.black));
-            holder.textViewMessage.setText(sms.getBody());
+            holder.textViewMessage.setTextColor(context.getResources().getColor(android.R.color.black));
         }
         
         // Show unread indicator
@@ -101,6 +103,10 @@ public class SmsAdapter extends RecyclerView.Adapter<SmsAdapter.SmsViewHolder> {
         // If message is from today, show time
         if (DateUtils.isToday(timestamp)) {
             return timeFormat.format(new Date(timestamp));
+        }
+        // If message is from yesterday, show "Yesterday"
+        else if (diff < 2 * 24 * 60 * 60 * 1000 && diff > 24 * 60 * 60 * 1000) {
+            return "Yesterday";
         }
         // If message is from this week, show day name
         else if (diff < 7 * 24 * 60 * 60 * 1000) {
