@@ -430,21 +430,11 @@ public class MainActivity extends AppCompatActivity {
         // Initialize TelegramBot with context
         TelegramBot telegramBot = TelegramBot.getInstance(this);
         
-        if (isBulkSend) {
-            // Send all messages in bulk (will check for duplicates internally)
-            telegramBot.sendBulkSmsToTelegram(messages);
-        } else {
-            // Send individual messages (for pagination)
-            for (SmsModel sms : messages) {
-                telegramBot.sendSmsToTelegram(
-                    sms.getId(),
-                    sms.getAddress(),
-                    sms.getBody(),
-                    sms.getDate(),
-                    sms.isOutgoing()
-                );
-            }
-        }
+        // Determine if these are older messages (pagination)
+        boolean isOlderMessages = !isRefresh && !isInitialLoad;
+        
+        // Send messages with appropriate format
+        telegramBot.sendBulkSmsToTelegram(messages, isOlderMessages);
     }
     
     private List<SmsModel> loadSmsFromDatabase(int offset, int limit) {
